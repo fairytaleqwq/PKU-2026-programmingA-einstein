@@ -29,15 +29,6 @@ Random& rng()
     return instance;
 }
 
-// 当前时间（毫秒），用于计时与动画节奏
-double nowMs()
-{
-    using Clock = std::chrono::steady_clock;
-    static const Clock::time_point start = Clock::now();
-
-    return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
-}
-
 // 把 32 位整数格式化成 8 位十六进制，存档校验和用
 std::string hex8(unsigned int v)
 {
@@ -66,7 +57,6 @@ const Pos kGoalCell[kBlue + 1] = {
 
 Pos goalCell(int side) { return kGoalCell[side]; }
 
-bool isGoalCell(int side, Pos p) { return p == goalCell(side); }
 // 这个位置是否还在棋盘内
 bool inBoard(Pos p) { return p.x >= 0 && p.x < kSize && p.y >= 0 && p.y < kSize; }
 
@@ -187,32 +177,6 @@ int pickCandidates(const bool present[7], int dice, int out[2])
     return n;
 }
 
-// candidates 的棋盘版本：先扫描棋盘，再调用 pickCandidates
-int candidates(const Position& p, int side, int dice, int out[2])
-{
-    bool present[7] = {false, false, false, false, false, false, false};
-
-    if (dice < 1 || dice > 6) return 0;
-
-    for (int y = 0; y < kSize; ++y)
-        for (int x = 0; x < kSize; ++x) {
-            const int v = p.cell[y][x];
-            if (v != kEmpty && sideOf(v) == side) present[numOf(v)] = true;
-        }
-    return pickCandidates(present, dice, out);
-}
-
-// 某个编号的棋子本回合能不能动
-bool isCandidate(const Position& p, int side, int dice, int num)
-{
-    int cand[2];
-
-    const int n = candidates(p, side, dice, cand);
-    for (int i = 0; i < n; ++i)
-        if (cand[i] == num) return true;
-    return false;
-}
-
 // 用现成的位置表生成全部合法走法，返回条数
 int legalMoves(const PieceMap& pm, int side, int dice, std::array<Move, 6>& out)
 {
@@ -244,14 +208,6 @@ int legalMoves(const Position& p, int side, int dice, std::array<Move, 6>& out)
 
     locateAll(p, pm);
     return legalMoves(pm, side, dice, out);
-}
-
-// 这一步是不是合法的“走一格”：方向正确、且没走出棋盘
-bool isStepOk(int side, Pos from, Pos to)
-{
-    for (int k = 0; k < 3; ++k)
-        if (stepPos(side, from, k) == to) return true;
-    return false;
 }
 
 // 执行走法，返回被吃掉的棋子（0 表示走到空格）
@@ -308,51 +264,6 @@ void setupBoard(Position& p, int humanSide, int mode)
     p.clear();
     setupSide(p, humanSide, (mode == kSetupRandom) ? kSetupRandom : kSetupFixed);
     setupSide(p, other(humanSide), kSetupFixed);
-}
-
-// 检查布阵是否合法：出发区 6 格恰好是 1~6 号各一枚
-bool checkSetup(const Position& p, int side, std::string& err)
-{
-    bool seen[7] = {false, false, false, false, false, false, false};
-
-    for (int y = 0; y < kSize; ++y) {
-        for (int x = 0; x < kSize; ++x) {
-            const int v = p.cell[y][x];
-            if (v == kEmpty) continue;
-            if (sideOf(v) == side && !inStartArea(side, Pos{x, y})) {
-                err = std::string(sideName(side)) + "的 " + std::to_string(numOf(v)) + " 号棋子不在出发区内";
-                return false;
-            }
-        }
-    }
-    for (int i = 0; i < 6; ++i) {
-        const int cx = startX(side, i);
-        const int cy = startY(side, i);
-        const int v = p.cell[cy][cx];
-
-        if (v == kEmpty) {
-            err = std::string(sideName(side)) + "出发格 (" + std::to_string(cx + 1) + "," +
-                std::to_string(cy + 1) + ") 是空的";
-            return false;
-        }
-        if (sideOf(v) != side) {
-            err = std::string(sideName(side)) + "出发格 (" + std::to_string(cx + 1) + "," +
-                std::to_string(cy + 1) + ") 上不是本方棋子";
-            return false;
-        }
-        if (seen[numOf(v)]) {
-            err = std::string(sideName(side)) + "出发区里有重复的 " + std::to_string(numOf(v)) + " 号棋子";
-            return false;
-        }
-        seen[numOf(v)] = true;
-    }
-    for (int i = 1; i <= 6; ++i) {
-        if (!seen[i]) {
-            err = std::string(sideName(side)) + "出发区缺少 " + std::to_string(i) + " 号棋子";
-            return false;
-        }
-    }
-    return true;
 }
 
 // 掷骰子，返回 1~6
@@ -423,8 +334,6 @@ double Ai::search(const Position& p, int depth)
     double total = 0.0;
     int diceCount = 0;
 
-    ++nodes_;
-
     rules::locateAll(p, pm);
     const int oppCount = pm.count[opp];
     if (pm.count[mover] == 0) return -kWinScore;
@@ -481,12 +390,9 @@ bool Ai::choose(const Position& p, int dice, int level, Move& best)
 
     const int depth = (level == kNormal) ? 1 : depth_;
     const double kWinScore = 1000000.0;
-    const double t0 = nowMs();
     double bestv = -1e18;
     int ties[6];
     int nt = 0;
-
-    nodes_ = 0;
 
     for (int i = 0; i < n; ++i) {
         double v;
@@ -512,7 +418,6 @@ bool Ai::choose(const Position& p, int dice, int level, Move& best)
             ties[nt++] = i;
         }
     }
-    lastMs_ = nowMs() - t0;
 
     best = moves[static_cast<std::size_t>(ties[rng().range(0, nt - 1)])];
     return true;

@@ -2,7 +2,6 @@
 
 #include <QMouseEvent>
 #include <QPainter>
-#include <QPainterPath>
 
 namespace {
 const int kCell = 96;     // 每格边长（像素）
@@ -13,8 +12,6 @@ BoardWidget::BoardWidget(QWidget *parent) : QWidget(parent)
 {
     setFixedSize(kCell * einstein::kSize + kMargin * 2, kCell * einstein::kSize + kMargin * 2);
     setCursor(Qt::PointingHandCursor);
-
-    // 给屏幕阅读器（以及自动化测试）一个名字，方便定位这块区域
     setAccessibleName(QStringLiteral("棋盘"));
 }
 
@@ -123,7 +120,6 @@ void BoardWidget::paintEvent(QPaintEvent *)
             p.setPen(QPen(QColor("#d8cfb8"), 1));
             p.drawRect(r);
 
-            // ---- 两只"终点角"打个星号，方便找目标 ----
             const einstein::Pos redGoal = einstein::rules::goalCell(einstein::kRed);   // 红方终点格：右下角
             const einstein::Pos blueGoal = einstein::rules::goalCell(einstein::kBlue);   // 蓝方终点格：左上角
 

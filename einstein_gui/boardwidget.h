@@ -1,9 +1,5 @@
 // ============================================================================
 //  boardwidget.h —— 棋盘控件
-//
-//  这个类只负责"把局面画出来"和"把鼠标点击变成坐标"，
-//  它不知道规则、不知道谁该走——那是 MainWindow 的事。
-//  这种"只管画"的控件，换一个项目也能直接复用。
 // ============================================================================
 
 #ifndef BOARDWIDGET_H
@@ -24,7 +20,6 @@ public:
 
     QSize sizeHint() const override;
 
-    // ---- 外面通过这几个函数告诉它"该画成什么样" ----
     void setPosition(const einstein::Position &p);             // 换成新的局面
     void setSelection(int x, int y);                           // 选中哪一格（-1,-1 = 没选中）
     void setLegalTargets(const QVector<QPoint> &targets);      // 可落点（绿色圆点）

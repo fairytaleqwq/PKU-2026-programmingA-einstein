@@ -3,7 +3,7 @@
 //
 //  来源：从 einstein.cpp 的控制台实现里拆出来的算法部分（去掉界面，逻辑未改）。
 //    · 常量与棋子编码（piece / sideOf / numOf）
-//    · Position / Pos / Move / Record / PieceMap / Options
+//    · Position / Pos / Move / Record / PieceMap
 //    · namespace rules —— 规则：走法、吃子、胜负、布阵（纯函数，无副作用）
 //    · class Ai        —— 期望极小极大搜索
 //    · class Game      —— 一局棋的状态 + 存档读写
@@ -97,14 +97,6 @@ struct PieceMap {
     int count[kBlue + 1] = {};        // count[方]：这一方还剩几枚
 };
 
-// 新局默认设置
-struct Options {
-    int level = kNormal;          // AI 难度：kEasy / kNormal / kHard
-    int setupMode = kSetupRandom; // 布阵方式：随机 / 固定 / 手动
-    int humanSide = kRed;         // 玩家执哪一方
-    int firstSide = kRed;         // 谁先手
-};
-
 // 随机数发生器（xorshift）：同一个 seed 能复现同一盘棋
 class Random {
 public:
@@ -137,7 +129,6 @@ private:
 };
 
 Random& rng();
-double nowMs();
 
 // ===== 规则：走法、选子、胜负、布阵，都是无副作用的纯函数 =====
 namespace rules {
@@ -147,7 +138,6 @@ const char* sideName(int side);
 const char* sideChar(int side);
 
 Pos goalCell(int side);
-bool isGoalCell(int side, Pos p);
 
 bool inBoard(Pos p);
 bool inStartArea(int side, Pos p);
@@ -163,19 +153,15 @@ int countPieces(const Position& p, int side);
 
 void locateAll(const Position& p, PieceMap& pm);
 int pickCandidates(const bool present[7], int dice, int out[2]);
-int candidates(const Position& p, int side, int dice, int out[2]);
-bool isCandidate(const Position& p, int side, int dice, int num);
 
 int legalMoves(const PieceMap& pm, int side, int dice, std::array<Move, 6>& out);
 int legalMoves(const Position& p, int side, int dice, std::array<Move, 6>& out);
 
-bool isStepOk(int side, Pos from, Pos to);
 int doMove(Position& p, int side, const Move& m);
 int judge(const Position& p, int mover, int* reason);
 
 void setupSide(Position& p, int side, int mode);
 void setupBoard(Position& p, int humanSide, int mode);
-bool checkSetup(const Position& p, int side, std::string& err);
 
 int rollDice();
 
@@ -188,10 +174,6 @@ public:
         : depth_(depth), wProg_(wProg), wCnt_(wCnt), wFlex_(wFlex)
     {
     }
-
-    int searchDepth() const { return depth_; }
-    unsigned long long nodeCount() const { return nodes_; }
-    double elapsedMs() const { return lastMs_; }
 
     bool choose(const Position& p, int dice, int level, Move& best);
 
@@ -208,8 +190,6 @@ private:
     double wProg_;     // 权重：推进距离（越大越愿意往前走）
     double wCnt_;      // 权重：子力（吃子/保子的价值，负数表示少子吃亏）
     double wFlex_;     // 权重：走子灵活度（可选走法越少越差）
-    unsigned long long nodes_ = 0;   // 上一次搜索访问了多少个节点（调试用）
-    double lastMs_ = 0.0;            // 上一次搜索花了多少毫秒（调试用）
 };
 
 // ===== 一局棋的完整状态：局面 + 走棋记录 + 阵营/难度/阶段 + 存档读写 =====

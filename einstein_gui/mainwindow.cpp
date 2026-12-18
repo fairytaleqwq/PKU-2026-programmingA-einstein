@@ -19,7 +19,6 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPushButton>
-#include <QRandomGenerator>
 #include <QStandardPaths>
 #include <QStatusBar>
 #include <QTimer>
@@ -94,28 +93,19 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     statusLabel_->setStyleSheet("background: #fffbef; border: 1px solid #e8dfc8; border-radius: 8px;"
                                 "padding: 8px; font-size: 13px; color: #5a5040;");
 
-    diceTimer_ = new QTimer(this);
-    diceTimer_->setInterval(55);
-    connect(diceTimer_, &QTimer::timeout, this, &MainWindow::onDiceTick);
-
     auto *newBtn = new QPushButton(QStringLiteral("新对局"), panel);   // 「新对局」按钮
     auto *saveBtn = new QPushButton(QStringLiteral("保存"), panel);   // 「保存」按钮
     auto *loadBtn = new QPushButton(QStringLiteral("读取"), panel);   // 「读取」按钮
-    undoBtn_ = new QPushButton(QStringLiteral("悔棋"), panel);        // 「悔棋」按钮
     newBtn->setMinimumHeight(34);
     saveBtn->setMinimumHeight(34);
     loadBtn->setMinimumHeight(34);
-    undoBtn_->setMinimumHeight(34);
-    undoBtn_->setEnabled(false);                                     // 还没走过棋，不能悔
     connect(newBtn, &QPushButton::clicked, this, &MainWindow::newGame);
     connect(saveBtn, &QPushButton::clicked, this, &MainWindow::saveGame);
     connect(loadBtn, &QPushButton::clicked, this, &MainWindow::loadGame);
-    connect(undoBtn_, &QPushButton::clicked, this, &MainWindow::undoMove);
 
-    auto *btnRow = new QHBoxLayout;   // 保存 / 读取 / 悔棋 并排的一行
+    auto *btnRow = new QHBoxLayout;   // 保存 / 读取并排的一行
     btnRow->addWidget(saveBtn);
     btnRow->addWidget(loadBtn);
-    btnRow->addWidget(undoBtn_);
 
     auto *recordCaption = new QLabel(QStringLiteral("走棋记录"), panel);   // 「走棋记录」小标题
     recordCaption->setStyleSheet("color: #8a7f6a; font-size: 12px;");
@@ -175,10 +165,6 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     QAction *actLoad = gameMenu->addAction(QStringLiteral("读取(&O)…"));
     actLoad->setShortcut(QKeySequence::Open);
     connect(actLoad, &QAction::triggered, this, &MainWindow::loadGame);
-
-    QAction *actUndo = gameMenu->addAction(QStringLiteral("悔棋(&Z)"));
-    actUndo->setShortcut(QKeySequence::Undo);          // Ctrl+Z
-    connect(actUndo, &QAction::triggered, this, &MainWindow::undoMove);
 
     gameMenu->addSeparator();
 
@@ -260,7 +246,6 @@ void MainWindow::newGame()
 
 void MainWindow::startNewGame(int humanSide, int level, int setupMode, int firstSide)
 {
-    diceTimer_->stop();
     game_ = einstein::Game();
     firstSide_ = firstSide;
     game_.human = humanSide;
@@ -274,14 +259,9 @@ void MainWindow::startNewGame(int humanSide, int level, int setupMode, int first
     game_.pos.turn = firstSide;
     game_.records.clear();
 
-    selectedX_ = selectedY_ = -1;
-    legalMoves_.clear();
     hasLastMove_ = false;
     recordList_->clear();
-    history_.clear();                 // 新局：悔棋栈清空
-    board_->setSelection(-1, -1);
-    board_->setLegalTargets(QVector<QPoint>());
-    board_->setCandidates(QVector<QPoint>());
+    clearSelection();
     board_->setLastMove(lastMove_, false);
 
     if (setupMode == einstein::kSetupManual) {
@@ -309,54 +289,19 @@ void MainWindow::beginTurn()
 {
     if (game_.winner != einstein::kNoSide) return;
 
-    diceTimer_->stop();          // 万一下一轮来得太快，先把上一轮的动画停掉
     game_.phase = einstein::kPhaseRoll;
     game_.dice = 0;
-    selectedX_ = selectedY_ = -1;
-    legalMoves_.clear();
-    board_->setSelection(-1, -1);
-    board_->setLegalTargets(QVector<QPoint>());
-    board_->setCandidates(QVector<QPoint>());
-    refreshUi();
+    clearSelection();
 
-    setStatus(isHumanTurn() ? QStringLiteral("轮到你了，掷骰子…")
-                            : QStringLiteral("电脑正在掷骰子…"));
-
-    // 不管是玩家还是电脑，都自动掷。先停一下制造节奏，再放出动画
-    QTimer::singleShot(isHumanTurn() ? 180 : 420, this, &MainWindow::startRollAnimation);
+    rollDice();
 }
 
-// 摇骰子动画：让点数快速跳 5 下，再落定
-void MainWindow::startRollAnimation()
-{
-    if (game_.winner != einstein::kNoSide || game_.phase != einstein::kPhaseRoll) return;
-
-    rollTicks_ = 0;
-    diceTimer_->start();
-}
-
-void MainWindow::onDiceTick()
-{
-    ++rollTicks_;
-
-    if (rollTicks_ <= 5) {
-        // 纯视觉效果：随机闪几个点数
-        diceLabel_->setText(QString::number(QRandomGenerator::global()->bounded(1, 7)));
-        return;
-    }
-
-    diceTimer_->stop();
-    finishRoll();
-}
-
-void MainWindow::finishRoll()
+void MainWindow::rollDice()
 {
     game_.dice = einstein::rules::rollDice();
     game_.phase = einstein::kPhaseMove;
     diceLabel_->setText(QString::number(game_.dice));
 
-    selectedX_ = selectedY_ = -1;
-    board_->setSelection(-1, -1);
     collectLegalMoves();
 
     QVector<QPoint> candidates;
@@ -390,8 +335,6 @@ void MainWindow::aiChoose()
 
 void MainWindow::applyMove(const einstein::Move &m)
 {
-    pushSnapshot();                    // 走之前先把现场存下来，悔棋才有东西可退
-
     const int side = game_.pos.turn;   // 这一步是谁走的（1 红 / 2 蓝）
     const int num = einstein::numOf(game_.pos.cell[m.from.y][m.from.x]);   // 走的是几号棋子
     const int captured = einstein::rules::doMove(game_.pos, side, m);   // 被吃掉的棋子编码（0 = 走到空格）
@@ -401,11 +344,7 @@ void MainWindow::applyMove(const einstein::Move &m)
     hasLastMove_ = true;
     board_->setLastMove(m, true);
 
-    selectedX_ = selectedY_ = -1;
-    legalMoves_.clear();
-    board_->setSelection(-1, -1);
-    board_->setLegalTargets(QVector<QPoint>());
-    board_->setCandidates(QVector<QPoint>());
+    clearSelection();
 
     QString msg = QStringLiteral("%1 %2 号 (%3,%4) → (%5,%6)")   // 给玩家看的一句话：谁、几号、从哪到哪
                       .arg(sideText(side))
@@ -437,11 +376,7 @@ void MainWindow::finishGame(int winner, int reason)
     game_.phase = einstein::kPhaseOver;
     game_.active = false;
 
-    selectedX_ = selectedY_ = -1;
-    legalMoves_.clear();
-    board_->setSelection(-1, -1);
-    board_->setLegalTargets(QVector<QPoint>());
-    board_->setCandidates(QVector<QPoint>());
+    clearSelection();
     refreshUi();
 
     const bool humanWon = (winner == game_.human);   // 是不是玩家赢了（决定弹框图标和措辞）
@@ -457,80 +392,6 @@ void MainWindow::finishGame(int winner, int reason)
 
     setStatus(QStringLiteral("对局结束：%1获胜（%2）。点「新对局」再来一盘。")
                   .arg(sideText(winner), reasonText(reason)));
-}
-
-// ---------------------------------------------------------------------------
-//  悔棋：每走一步存一个"现场"，撤销时原样放回去
-// ---------------------------------------------------------------------------
-
-void MainWindow::pushSnapshot()
-{
-    Snapshot s;
-
-    s.pos = game_.pos;                 // 棋盘 + 该谁走
-    s.phase = game_.phase;             // 阶段
-    s.dice = game_.dice;               // 骰子点数
-    s.winner = game_.winner;           // 胜负（可能是"还没结束"）
-    s.winReason = game_.winReason;
-    s.recordCount = game_.records.size();   // 记录条数，悔棋时截断回这里
-    s.rngState = einstein::rng().state();   // 随机数状态，重走会遇到同样的骰子
-    s.lastMove = lastMove_;            // 上一手高亮
-    s.hasLastMove = hasLastMove_;
-
-    history_.push_back(s);
-}
-
-void MainWindow::restoreSnapshot(const Snapshot &s)
-{
-    game_.pos = s.pos;
-    game_.phase = s.phase;
-    game_.dice = s.dice;
-    game_.winner = s.winner;
-    game_.winReason = s.winReason;
-    game_.active = true;
-    game_.records.resize(s.recordCount);    // 走棋记录截断
-    einstein::rng().setState(s.rngState);   // 随机数也退回去
-    lastMove_ = s.lastMove;
-    hasLastMove_ = s.hasLastMove;
-}
-
-void MainWindow::undoMove()
-{
-    if (history_.empty()) {
-        setStatus(QStringLiteral("还没走过棋，不能悔棋。"));
-        return;
-    }
-
-    diceTimer_->stop();     // 万一正在摇骰子，先停掉动画
-
-    // 一次"悔棋"= 退回到自己上一次做决定之前：
-    // 如果电脑已经应过手，就连它的那一步一起退，直到又轮到玩家。
-    while (!history_.empty()) {
-        const Snapshot s = history_.back();
-
-        history_.pop_back();
-        restoreSnapshot(s);
-        if (game_.pos.turn == game_.human) break;
-    }
-
-    // 界面回到"该你选棋子"的状态
-    selectedX_ = selectedY_ = -1;
-    board_->setSelection(-1, -1);
-    board_->setLegalTargets(QVector<QPoint>());
-    board_->setLastMove(lastMove_, hasLastMove_);
-
-    collectLegalMoves();
-
-    QVector<QPoint> candidates;
-    for (const auto &m : legalMoves_) candidates.push_back(QPoint(m.from.x, m.from.y));
-    board_->setCandidates(candidates);
-
-    rebuildRecordList();
-    refreshUi();
-
-    setStatus(QStringLiteral("已悔棋：回到第 %1 手之前，骰子仍是 %2 点。")
-                  .arg(static_cast<int>(game_.records.size()) + 1)
-                  .arg(game_.dice));
 }
 
 // ---------------------------------------------------------------------------
@@ -639,6 +500,16 @@ void MainWindow::collectLegalMoves()
     for (int i = 0; i < n; ++i) legalMoves_.push_back(arr[static_cast<std::size_t>(i)]);
 }
 
+// 清掉"选中"这组状态：改回合、落子、结算、读档时都要调
+void MainWindow::clearSelection()
+{
+    selectedX_ = selectedY_ = -1;
+    legalMoves_.clear();
+    board_->setSelection(-1, -1);
+    board_->setLegalTargets(QVector<QPoint>());
+    board_->setCandidates(QVector<QPoint>());
+}
+
 // ---------------------------------------------------------------------------
 //  界面刷新
 // ---------------------------------------------------------------------------
@@ -658,10 +529,6 @@ void MainWindow::refreshUi()
         turnLabel_->setText(QStringLiteral("布阵中"));
     else
         turnLabel_->setText(isHumanTurn() ? QStringLiteral("轮到你") : QStringLiteral("轮到电脑"));
-
-    // 悔棋按钮：走过棋、且现在轮到你（或对局已结束）才能点
-    undoBtn_->setEnabled(!manualSetup_ && !history_.empty() &&
-                         (game_.winner != einstein::kNoSide || isHumanTurn()));
 
     board_->setPosition(game_.pos);
 }
@@ -689,7 +556,7 @@ void MainWindow::appendRecordItem(const einstein::Record &r)
     recordList_->scrollToBottom();
 }
 
-// 悔棋之后整表重刷：清空列表，按 game_.records 重新填一遍
+// 整表重刷：清空列表，按 game_.records 重新填一遍（读档时用）
 void MainWindow::rebuildRecordList()
 {
     recordList_->clear();
@@ -760,17 +627,11 @@ void MainWindow::loadGame()
     manualPlaced_ = 0;
     board_->setManualSetup(false, game_.human, 0);
 
-    selectedX_ = selectedY_ = -1;
-    legalMoves_.clear();
     hasLastMove_ = false;
-    board_->setSelection(-1, -1);
-    board_->setLegalTargets(QVector<QPoint>());
-    board_->setCandidates(QVector<QPoint>());
+    clearSelection();
     board_->setLastMove(lastMove_, false);
 
-    recordList_->clear();
-    for (const auto &r : game_.records) appendRecordItem(r);
-    history_.clear();                 // 读档：悔棋栈也清空（撤不回存档之前）
+    rebuildRecordList();
 
     refreshUi();
 
@@ -791,8 +652,7 @@ void MainWindow::loadGame()
             QTimer::singleShot(500, this, &MainWindow::aiChoose);
         }
     } else {
-        setStatus(QStringLiteral("读档成功，掷骰子…"));
-        QTimer::singleShot(300, this, &MainWindow::startRollAnimation);
+        rollDice();
     }
 }
 
